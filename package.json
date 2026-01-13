@@ -21,6 +21,7 @@
   },
   "devDependencies": {
     "@vitejs/plugin-react": "^5.1.2",
+    "vercel": "^50.3.0",
     "vite": "^7.3.0"
   },
   "browserslist": {

@@ -6,7 +6,28 @@ import QuestionCard from './components/QuestionCard';
 import Result from './components/ResultScreen';
 import shamsiLogo from './assets/images.jpg';
 
-const API_BASE_URL = 'http://localhost:5000/api';
+// ========== MOBILE-FRIENDLY API CONFIGURATION ==========
+const getAPIBaseURL = () => {
+  // Development environment
+  if (process.env.NODE_ENV === 'development' || window.location.hostname === 'localhost') {
+    return 'http://localhost:5000/api';
+  }
+  
+  // Production on Vercel
+  if (window.location.hostname.includes('vercel.app')) {
+    return 'https://backend-ajxi33z2d-khalids-projects-3de9ee65.vercel.app/api';
+  }
+  
+  // Fallback for mobile
+  return 'https://backend-ajxi33z2d-khalids-projects-3de9ee65.vercel.app/api';
+};
+
+const API_BASE_URL = getAPIBaseURL();
+
+// Mobile detection
+const isMobileDevice = () => {
+  return /Mobi|Android|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
+};
 
 // Home Component
 const Home = () => {
@@ -20,6 +41,11 @@ const Home = () => {
   const [adminUsername, setAdminUsername] = useState('');
   const [adminPassword, setAdminPassword] = useState('');
   const [adminError, setAdminError] = useState('');
+  const [isMobile, setIsMobile] = useState(false);
+
+  useEffect(() => {
+    setIsMobile(isMobileDevice());
+  }, []);
 
   const courseOptions = [
     'HTML/CSS',
@@ -102,6 +128,12 @@ const Home = () => {
             <p className="page-description">
               Complete the registration form to begin your skills assessment.
             </p>
+            {isMobile && (
+              <div className="mobile-notice">
+                <span className="mobile-icon">📱</span>
+                <span>Mobile mode detected. Questions will be cached for offline use.</span>
+              </div>
+            )}
           </div>
 
           <div className="registration-form">
@@ -118,6 +150,7 @@ const Home = () => {
                     value={studentInfo.name}
                     onChange={(e) => setStudentInfo({...studentInfo, name: e.target.value})}
                     className="text-input"
+                    autoComplete="name"
                   />
                 </div>
               </div>
@@ -134,6 +167,7 @@ const Home = () => {
                     value={studentInfo.rollNumber}
                     onChange={(e) => setStudentInfo({...studentInfo, rollNumber: e.target.value.toUpperCase()})}
                     className="text-input"
+                    autoComplete="username"
                   />
                 </div>
               </div>
@@ -268,7 +302,7 @@ const Home = () => {
   );
 };
 
-// Assessment Component - FIXED VERSION WITH COMING SOON
+// Enhanced Assessment Component with Mobile Support
 const Assessment = () => {
   const navigate = useNavigate();
   const location = useLocation();
@@ -288,6 +322,10 @@ const Assessment = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [assessmentStatus, setAssessmentStatus] = useState('loading');
   const [categoryHasNoQuestions, setCategoryHasNoQuestions] = useState(false);
+  const [isMobile, setIsMobile] = useState(false);
+  const [backendConnected, setBackendConnected] = useState(true);
+  const [usingCache, setUsingCache] = useState(false);
+  const [lastSyncTime, setLastSyncTime] = useState(null);
 
   useEffect(() => {
     const savedStudent = JSON.parse(localStorage.getItem('currentStudent'));
@@ -303,6 +341,7 @@ const Assessment = () => {
     }
     
     setStudentInfo(savedStudent);
+    setIsMobile(isMobileDevice());
 
     // Load config
     const savedConfig = JSON.parse(localStorage.getItem('quizConfig') || '{}');
@@ -317,72 +356,98 @@ const Assessment = () => {
     setAssessmentConfig(config);
     setTimeLeft(config.timeLimit);
 
-    // Load questions
-    loadQuestions(savedStudent.course, config);
+    // Check backend connection first
+    checkBackendConnection().then(isConnected => {
+      if (isConnected) {
+        loadQuestions(savedStudent.course, config);
+      } else {
+        // Use cached data if backend is not available
+        setBackendConnected(false);
+        loadCachedQuestions(savedStudent.course, config);
+      }
+    });
   }, [navigate]);
 
-  // ========== FIXED LOAD QUESTIONS FUNCTION ==========
+  // Check backend connection
+  const checkBackendConnection = async () => {
+    try {
+      const response = await fetch(`${API_BASE_URL}/mobile/health`, {
+        method: 'GET',
+        headers: {
+          'Accept': 'application/json',
+          'Content-Type': 'application/json'
+        },
+        timeout: 5000
+      });
+      
+      if (response.ok) {
+        console.log('✅ Backend connected');
+        setBackendConnected(true);
+        return true;
+      }
+    } catch (error) {
+      console.log('⚠️ Backend connection failed:', error.message);
+    }
+    
+    return false;
+  };
+
+  // ========== ENHANCED LOAD QUESTIONS FUNCTION WITH MOBILE SUPPORT ==========
   const loadQuestions = async (selectedCourse, config) => {
     try {
       setIsLoading(true);
       setCategoryHasNoQuestions(false);
+      setUsingCache(false);
       
-      console.log('🎯 ===========================================');
-      console.log('🎯 STARTING QUESTION LOAD FOR:', selectedCourse);
-      console.log('🎯 ===========================================');
+      console.log('🎯 Loading questions for:', selectedCourse);
+      console.log('📱 Mobile:', isMobile);
       
       let allQuestions = [];
+      let loadedFrom = '';
       
-      // 1. First try localStorage
-      const localStorageQuestions = JSON.parse(localStorage.getItem('quizQuestions') || '[]');
-      console.log('📦 LocalStorage questions:', localStorageQuestions.length);
-      
-      if (localStorageQuestions.length > 0) {
-        allQuestions = localStorageQuestions;
-        console.log('📦 Using localStorage');
-      } 
-      // 2. If localStorage empty, try backend
-      else {
+      // 1. First try backend with mobile-optimized request
+      if (backendConnected) {
         try {
-          const response = await fetch(`${API_BASE_URL}/quiz/questions`);
+          const response = await fetch(`${API_BASE_URL}/quiz/questions?mobile=${isMobile}&category=${encodeURIComponent(selectedCourse)}`, {
+            method: 'GET',
+            headers: {
+              'Accept': 'application/json',
+              'Content-Type': 'application/json'
+            }
+          });
+          
           if (response.ok) {
-            allQuestions = await response.json();
-            console.log('☁️ Loaded from backend:', allQuestions.length);
-            
-            // Save to localStorage
-            localStorage.setItem('quizQuestions', JSON.stringify(allQuestions));
-          } else {
-            throw new Error('Backend failed');
+            const data = await response.json();
+            if (data.success && data.data) {
+              allQuestions = data.data;
+              loadedFrom = 'backend';
+              console.log('☁️ Loaded from backend:', allQuestions.length);
+              
+              // Cache questions for offline use
+              localStorage.setItem('quizQuestions', JSON.stringify(allQuestions));
+              localStorage.setItem('lastQuestionSync', new Date().toISOString());
+              setLastSyncTime(new Date());
+            }
           }
         } catch (error) {
-          console.log('⚠️ Backend unavailable');
-          allQuestions = [];
+          console.log('⚠️ Backend request failed, trying cache');
         }
       }
       
-      console.log(`📊 Total questions available:`, allQuestions.length);
+      // 2. If backend failed or no questions, try localStorage
+      if (allQuestions.length === 0) {
+        const localStorageQuestions = JSON.parse(localStorage.getItem('quizQuestions') || '[]');
+        if (localStorageQuestions.length > 0) {
+          allQuestions = localStorageQuestions;
+          loadedFrom = 'cache';
+          setUsingCache(true);
+          console.log('📦 Using cached questions:', allQuestions.length);
+        }
+      }
       
-      // 3. SHOW ALL CATEGORIES FOR DEBUGGING
-      const allCategories = [...new Set(allQuestions.map(q => q.category).filter(Boolean))];
-      console.log('📋 All available categories:', allCategories);
-      
-      // 4. FILTER BY SELECTED CATEGORY - STRICT MATCH
-      const filteredQuestions = allQuestions.filter(q => {
-        if (!q.category) return false;
-        
-        const questionCategory = q.category.toString().trim();
-        const selectedCategory = selectedCourse.toString().trim();
-        
-        return questionCategory === selectedCategory;
-      });
-      
-      console.log(`📚 Questions for "${selectedCourse}":`, filteredQuestions.length);
-      
-      // 5. If NO questions for this category
-      if (filteredQuestions.length === 0) {
-        console.log(`❌❌❌ NO QUESTIONS FOUND FOR "${selectedCourse}" ❌❌❌`);
-        console.log('🔍 Available categories:', allCategories);
-        
+      // 3. If still no questions, show coming soon
+      if (allQuestions.length === 0) {
+        console.log('❌ No questions available');
         setCategoryHasNoQuestions(true);
         setQuestions([]);
         setAssessmentStatus('no_questions');
@@ -390,11 +455,64 @@ const Assessment = () => {
         return;
       }
       
+      console.log(`📊 Total questions from ${loadedFrom}:`, allQuestions.length);
+      
+      // 4. Filter by selected category (flexible matching)
+      const filteredQuestions = allQuestions.filter(q => {
+        if (!q.category) return false;
+        
+        const questionCategory = q.category.toString().trim().toLowerCase();
+        const selectedCategory = selectedCourse.toString().trim().toLowerCase();
+        
+        // Flexible matching for mobile
+        return questionCategory.includes(selectedCategory) || 
+               selectedCategory.includes(questionCategory) ||
+               questionCategory === selectedCategory;
+      });
+      
+      console.log(`📚 Questions for "${selectedCourse}":`, filteredQuestions.length);
+      
+      // Show available categories for debugging
+      const allCategories = [...new Set(allQuestions.map(q => q.category).filter(Boolean))];
+      console.log('📋 Available categories:', allCategories);
+      
+      // 5. If NO questions for this category
+      if (filteredQuestions.length === 0) {
+        console.log(`No questions found for "${selectedCourse}"`);
+        
+        // For mobile, show cached questions from any category as fallback
+        if (isMobile && allQuestions.length > 0) {
+          console.log('📱 Mobile fallback: Using all available questions');
+          
+          let finalQuestions = [...allQuestions];
+          
+          // Randomize if needed
+          if (config.randomizeQuestions) {
+            finalQuestions = shuffleArray(finalQuestions);
+          }
+          
+          // Limit number of questions
+          const questionLimit = Math.min(config.questionsPerQuiz || 20, finalQuestions.length);
+          finalQuestions = finalQuestions.slice(0, questionLimit);
+          
+          setQuestions(finalQuestions);
+          setAssessmentStarted(true);
+          setAssessmentStatus('ready');
+          setIsLoading(false);
+          return;
+        } else {
+          setCategoryHasNoQuestions(true);
+          setQuestions([]);
+          setAssessmentStatus('no_questions');
+          setIsLoading(false);
+          return;
+        }
+      }
+      
       let finalQuestions = [...filteredQuestions];
       
       // 6. Randomize if needed
       if (config.randomizeQuestions) {
-        console.log('🔀 Randomizing questions');
         finalQuestions = shuffleArray(finalQuestions);
       }
       
@@ -402,14 +520,58 @@ const Assessment = () => {
       const questionLimit = Math.min(config.questionsPerQuiz || 20, finalQuestions.length);
       finalQuestions = finalQuestions.slice(0, questionLimit);
       
-      console.log(`🎯 Final quiz will have ${finalQuestions.length} questions`);
+      console.log(`🎯 Final quiz: ${finalQuestions.length} questions`);
       
       setQuestions(finalQuestions);
       setAssessmentStarted(true);
       setAssessmentStatus('ready');
       
     } catch (error) {
-      console.error('❌ Critical error loading questions:', error);
+      console.error('❌ Error loading questions:', error);
+      setAssessmentStatus('error');
+      setCategoryHasNoQuestions(true);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  // Load cached questions
+  const loadCachedQuestions = async (selectedCourse, config) => {
+    try {
+      setIsLoading(true);
+      setUsingCache(true);
+      
+      console.log('📱 Loading cached questions for mobile');
+      
+      const localStorageQuestions = JSON.parse(localStorage.getItem('quizQuestions') || '[]');
+      
+      if (localStorageQuestions.length === 0) {
+        setCategoryHasNoQuestions(true);
+        setQuestions([]);
+        setAssessmentStatus('no_questions');
+        setIsLoading(false);
+        return;
+      }
+      
+      // For mobile, use all cached questions
+      let finalQuestions = [...localStorageQuestions];
+      
+      // Randomize if needed
+      if (config.randomizeQuestions) {
+        finalQuestions = shuffleArray(finalQuestions);
+      }
+      
+      // Limit number of questions
+      const questionLimit = Math.min(config.questionsPerQuiz || 20, finalQuestions.length);
+      finalQuestions = finalQuestions.slice(0, questionLimit);
+      
+      setQuestions(finalQuestions);
+      setAssessmentStarted(true);
+      setAssessmentStatus('ready');
+      console.log('📱 Using cached questions:', finalQuestions.length);
+      
+    } catch (error) {
+      console.error('❌ Error loading cached questions:', error);
       setAssessmentStatus('error');
       setCategoryHasNoQuestions(true);
     } finally {
@@ -502,25 +664,34 @@ const Assessment = () => {
         config: assessmentConfig
       };
 
+      // Try to save to backend, but fallback to localStorage if offline
       try {
-        await fetch(`${API_BASE_URL}/quiz/results`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify(resultData)
-        });
+        if (backendConnected) {
+          await fetch(`${API_BASE_URL}/quiz/results`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify(resultData)
+          });
+          console.log('✅ Result saved to backend');
+        } else {
+          throw new Error('Backend offline');
+        }
       } catch (error) {
+        console.log('📦 Saving result to localStorage');
         const allResults = JSON.parse(localStorage.getItem('quizResults') || '[]');
         allResults.push(resultData);
         localStorage.setItem('quizResults', JSON.stringify(allResults));
+        localStorage.setItem('pendingResults', JSON.stringify([...JSON.parse(localStorage.getItem('pendingResults') || '[]'), resultData]));
       }
 
       localStorage.removeItem('currentStudent');
       navigate('/result', { 
         state: { 
           result: resultData,
-          fromAssessment: true 
+          fromAssessment: true,
+          offline: !backendConnected
         } 
       });
     } catch (error) {
@@ -554,6 +725,7 @@ const Assessment = () => {
           <div className="loading-text">
             <h3>Preparing Assessment</h3>
             <p>Loading questions for {studentInfo?.course || 'your course'}...</p>
+            {isMobile && <p className="mobile-hint">Mobile mode: Using cached data if available</p>}
           </div>
         </div>
       </div>
@@ -625,6 +797,16 @@ const Assessment = () => {
           </svg>
           <h3>Unable to Load Assessment</h3>
           <p>There was an error loading your assessment questions.</p>
+          {isMobile && (
+            <div className="mobile-tips">
+              <p><strong>Mobile Tips:</strong></p>
+              <ul>
+                <li>Check your internet connection</li>
+                <li>Try again in a few minutes</li>
+                <li>Make sure you have cached questions</li>
+              </ul>
+            </div>
+          )}
           <button 
             onClick={() => navigate('/')}
             className="primary-button"
@@ -663,6 +845,26 @@ const Assessment = () => {
 
   return (
     <div className="assessment-page">
+      {/* Connection Status Banner */}
+      {!backendConnected && (
+        <div className="offline-banner">
+          <div className="offline-content">
+            <span className="offline-icon">📶</span>
+            <span className="offline-text">Offline Mode - Using cached questions</span>
+          </div>
+        </div>
+      )}
+
+      {/* Using Cache Notice */}
+      {usingCache && (
+        <div className="cache-notice">
+          <div className="cache-content">
+            <span className="cache-icon">📦</span>
+            <span className="cache-text">Using cached questions from {lastSyncTime ? lastSyncTime.toLocaleTimeString() : 'previous session'}</span>
+          </div>
+        </div>
+      )}
+
       {/* Assessment Header */}
       <div className="assessment-header">
         <div className="header-brand">
@@ -873,10 +1075,55 @@ const RouteStateHandler = () => {
 
 // Main App Component
 function App() {
+  const [isMobile, setIsMobile] = useState(false);
+
+  useEffect(() => {
+    setIsMobile(isMobileDevice());
+    
+    // Initialize mobile-specific settings
+    if (isMobileDevice()) {
+      console.log('📱 Mobile device detected');
+      
+      // Check for pending results and sync if online
+      syncPendingResults();
+    }
+  }, []);
+
+  // Sync pending results when online
+  const syncPendingResults = async () => {
+    const pendingResults = JSON.parse(localStorage.getItem('pendingResults') || '[]');
+    
+    if (pendingResults.length > 0) {
+      try {
+        // Try to sync each pending result
+        for (const result of pendingResults) {
+          await fetch(`${API_BASE_URL}/quiz/results`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify(result)
+          });
+        }
+        
+        // Clear pending results after successful sync
+        localStorage.removeItem('pendingResults');
+        console.log('✅ Synced pending results');
+      } catch (error) {
+        console.log('⚠️ Could not sync pending results, will try later');
+      }
+    }
+  };
+
   return (
     <Router>
       <div className="App">
         <RouteStateHandler />
+        {isMobile && (
+          <div className="mobile-indicator">
+            <span className="mobile-indicator-text">📱 Mobile Mode</span>
+          </div>
+        )}
         <Routes>
           <Route path="/" element={<Home />} />
           <Route path="/quiz" element={<Assessment />} />

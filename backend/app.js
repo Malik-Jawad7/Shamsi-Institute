@@ -4,7 +4,8 @@ const cors = require('cors');
 const bodyParser = require('body-parser');
 
 const app = express();
-const PORT = process.env.PORT || 5000;
+// ========== PORT CHANGE: 5000 سے 5001 ==========
+const PORT = process.env.PORT || 5001;  // Changed from 5000 to 5001
 
 // Middleware
 app.use(cors());
